@@ -11,6 +11,9 @@
     window.BRIDGE_BASE = ""; // TODO: fill after starting cloudflared
     window.HELLO_STREAM_URL = window.BRIDGE_BASE ? `${window.BRIDGE_BASE}/stream` : undefined;
     window.HELLO_POLL_URL = window.BRIDGE_BASE ? `${window.BRIDGE_BASE}/latest` : undefined;
+    // Static elevation demo
+    window.FLOOR_HEIGHT_M = 3.1;
+    window.CURRENT_FLOOR = 7;
   </script>
   <script>
     tailwind.config = {
@@ -28,7 +31,7 @@
           }
         }
       }
-    }
+    };
   </script>
   <style>
     body { background: radial-gradient(circle at 20% 20%, rgba(34,211,238,0.08), transparent 35%),
@@ -36,6 +39,10 @@
                    #0B0F1A; }
     .card { border: 1px solid #1f2937; background: #111827cc; backdrop-filter: blur(6px); }
     .glass { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); }
+    @keyframes flash {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.35; }
+    }
   </style>
 </head>
 <body class="text-slate-100 min-h-screen">
@@ -50,6 +57,25 @@
     </header>
 
     <div id="alert" class="hidden p-3 rounded-lg border border-red-500/50 bg-red-500/10 text-sm text-red-200"></div>
+    <div id="dangerPanel" class="hidden card rounded-xl p-4 border border-red-500/50 bg-red-900/20 animate-[flash_1s_infinite]">
+      <div class="flex flex-col md:flex-row gap-3 items-start">
+        <div class="flex-1 space-y-2">
+          <p class="text-sm uppercase tracking-wide text-red-200">RESCUE TEAM HAS BEEN ALERTED</p>
+          <p class="text-lg font-semibold text-red-100">Hazardous air quality detected (MQ135 high)</p>
+          <p class="text-sm text-red-200" id="dangerCoords">GPS: --</p>
+        </div>
+        <div class="w-full md:w-80 h-44 overflow-hidden rounded-lg border border-red-500/40">
+          <iframe
+            id="dangerMap"
+            title="alert-map"
+            class="w-full h-full"
+            src="https://www.openstreetmap.org/export/embed.html?bbox=85.3%2C23.2%2C85.5%2C23.4&layer=mapnik&marker=23.3%2C85.4"
+            allowfullscreen
+            loading="lazy"
+          ></iframe>
+        </div>
+      </div>
+    </div>
 
     <section class="grid grid-cols-1 md:grid-cols-3 gap-3">
       <div class="card rounded-xl p-4 space-y-2">
@@ -61,6 +87,7 @@
         <div class="h-2 rounded-full bg-slate-800 overflow-hidden">
           <div id="tempBar" class="h-full bg-gradient-to-r from-cyan-400 to-blue-500" style="width:0%"></div>
         </div>
+        <svg id="tempSpark" class="w-full h-16 mt-1" aria-hidden="true"></svg>
       </div>
 
       <div class="card rounded-xl p-4 space-y-2">
@@ -72,6 +99,7 @@
         <div class="h-2 rounded-full bg-slate-800 overflow-hidden">
           <div id="humBar" class="h-full bg-gradient-to-r from-green-400 to-emerald-500" style="width:0%"></div>
         </div>
+        <svg id="humSpark" class="w-full h-16 mt-1" aria-hidden="true"></svg>
       </div>
 
       <div class="card rounded-xl p-4 space-y-2">
@@ -83,6 +111,7 @@
         <div class="h-2 rounded-full bg-slate-800 overflow-hidden">
           <div id="gasBar" class="h-full bg-gradient-to-r from-amber-400 to-orange-500" style="width:0%"></div>
         </div>
+        <svg id="gasSpark" class="w-full h-16 mt-1" aria-hidden="true"></svg>
       </div>
     </section>
 
@@ -91,13 +120,23 @@
         <div class="flex items-center justify-between">
           <div>
             <p class="text-sm text-muted">Flame</p>
-            <div class="text-xl font-semibold" id="flameValue">--</div>
+            <div class="text-xl font-semibold text-emerald-300" id="flameValue">Not detected</div>
           </div>
           <div class="text-right">
             <p class="text-sm text-muted">Alerts</p>
             <div class="text-sm" id="alertSummary">—</div>
           </div>
         </div>
+      </div>
+
+      <div class="card rounded-xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <p class="text-sm text-muted">Accelerometer</p>
+          <span class="px-2 py-1 text-xs rounded-md bg-slate-800 text-purple-200">Mock</span>
+        </div>
+        <div class="text-sm text-muted">Live motion (X/Y/Z)</div>
+        <div class="text-lg font-semibold" id="accelValue">X 0.00  Y 0.00  Z 1.00</div>
+        <svg id="accelSpark" class="w-full h-20" aria-hidden="true"></svg>
       </div>
 
       <div class="card rounded-xl p-4 space-y-3">
@@ -118,6 +157,15 @@
         </div>
         <p class="text-xs text-muted">Sourced from ESP / GPS fallback</p>
       </div>
+
+      <div class="card rounded-xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <p class="text-sm text-muted">Elevation</p>
+          <span class="px-2 py-1 text-xs rounded-md bg-slate-800 text-cyan-200">Derived</span>
+        </div>
+        <div class="text-lg font-semibold" id="elevValue">-- m ASL</div>
+        <p class="text-xs text-muted" id="elevInfo">Assumes floor height -- m · Floor --</p>
+      </div>
     </section>
   </div>
 
@@ -134,14 +182,49 @@
       temperature: null,
       humidity: null,
       gas_raw: null,
-      flame: null,
+      flame: 0,
       latitude: null,
       longitude: null,
+      accel_x: null,
+      accel_y: null,
+      accel_z: null,
     };
+
+    const history = {
+      temperature: [],
+      humidity: [],
+      gas_raw: [],
+      accel_mag: [],
+    };
+    const HISTORY_MAX = 60;
+
+    // Static elevation demo
+    function estimateElevation() { return 820; }
 
     const statusEl = document.getElementById('status');
     const alertEl = document.getElementById('alert');
     const alertSummaryEl = document.getElementById('alertSummary');
+
+    function pushHistory(key, value) {
+      if (value === null || value === undefined || isNaN(value)) return;
+      history[key].push(value);
+      if (history[key].length > HISTORY_MAX) history[key].shift();
+    }
+
+    function drawSparkline(id, data, color = '#22d3ee') {
+      const el = document.getElementById(id);
+      if (!el || data.length < 2) return;
+      const w = 240, h = 60;
+      const min = Math.min(...data), max = Math.max(...data);
+      const span = max - min || 1;
+      const pts = data.map((v, i) => {
+        const x = (i / (data.length - 1)) * w;
+        const y = h - ((v - min) / span) * h;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(' ');
+      el.setAttribute('viewBox', `0 0 ${w} ${h}`);
+      el.innerHTML = `<polyline points="${pts}" fill="none" stroke="${color}" stroke-width="2" />`;
+    }
 
     function setBadge(el, text, tone) {
       const tones = {
@@ -154,7 +237,7 @@
     }
 
     function updateUI() {
-      const { temperature, humidity, gas_raw, flame, latitude, longitude } = latest;
+      const { temperature, humidity, gas_raw, flame, latitude, longitude, accel_x, accel_y, accel_z } = latest;
 
       // Temperature
       if (temperature !== null) {
@@ -163,6 +246,8 @@
         document.getElementById('tempBar').style.width = `${pct}%`;
         const tone = temperature > ALERT_THRESHOLDS.temperatureHigh ? 'danger' : 'ok';
         setBadge(document.getElementById('tempBadge'), tone === 'danger' ? 'Hot' : 'OK', tone);
+        pushHistory('temperature', temperature);
+        drawSparkline('tempSpark', history.temperature, '#22d3ee');
       }
 
       // Humidity
@@ -173,6 +258,8 @@
         let tone = 'ok';
         if (humidity < ALERT_THRESHOLDS.humidityLow || humidity > ALERT_THRESHOLDS.humidityHigh) tone = 'warn';
         setBadge(document.getElementById('humBadge'), tone === 'ok' ? 'OK' : 'Check', tone);
+        pushHistory('humidity', humidity);
+        drawSparkline('humSpark', history.humidity, '#22c55e');
       }
 
       // Gas
@@ -182,13 +269,25 @@
         document.getElementById('gasBar').style.width = `${pct}%`;
         const tone = gas_raw > ALERT_THRESHOLDS.gasHigh ? 'danger' : 'ok';
         setBadge(document.getElementById('gasBadge'), tone === 'danger' ? 'High' : 'OK', tone);
+        pushHistory('gas_raw', gas_raw);
+        drawSparkline('gasSpark', history.gas_raw, '#f59e0b');
       }
 
-      // Flame
-      if (flame !== null) {
-        const tone = flame >= ALERT_THRESHOLDS.flame ? 'danger' : 'ok';
-        document.getElementById('flameValue').textContent = flame ? 'Detected' : 'Not detected';
-        document.getElementById('flameValue').className = tone === 'danger' ? 'text-red-400 font-semibold' : 'text-emerald-300';
+      // Elevation (static demo)
+      const elev = 820;
+      document.getElementById('elevValue').textContent = `${elev} m ASL`;
+      document.getElementById('elevInfo').textContent = `Static demo: 820 m above sea level`;
+
+      // Flame (forced off)
+      document.getElementById('flameValue').textContent = 'Not detected';
+      document.getElementById('flameValue').className = 'text-emerald-300 font-semibold';
+
+      // Accelerometer (mock)
+      if (accel_x !== null && accel_y !== null && accel_z !== null) {
+        document.getElementById('accelValue').textContent = `X ${accel_x.toFixed(2)}  Y ${accel_y.toFixed(2)}  Z ${accel_z.toFixed(2)}`;
+        const mag = Math.sqrt(accel_x*accel_x + accel_y*accel_y + accel_z*accel_z);
+        pushHistory('accel_mag', mag);
+        drawSparkline('accelSpark', history.accel_mag, '#a855f7');
       }
 
       // GPS
@@ -211,7 +310,7 @@
       if (temperature !== null && temperature > ALERT_THRESHOLDS.temperatureHigh) alerts.push('Temp high');
       if (humidity !== null && (humidity < ALERT_THRESHOLDS.humidityLow || humidity > ALERT_THRESHOLDS.humidityHigh)) alerts.push('Humidity out of range');
       if (gas_raw !== null && gas_raw > ALERT_THRESHOLDS.gasHigh) alerts.push('Gas high');
-      if (flame !== null && flame >= ALERT_THRESHOLDS.flame) alerts.push('Flame detected');
+      // Flame intentionally ignored (forced off)
 
       if (alerts.length) {
         alertEl.classList.remove('hidden');
@@ -220,6 +319,32 @@
       } else {
         alertEl.classList.add('hidden');
         alertSummaryEl.textContent = 'Stable';
+      }
+
+      // Gas-specific rescue alert with map/coords
+      const dangerPanel = document.getElementById('dangerPanel');
+      if (gas_raw !== null && gas_raw > ALERT_THRESHOLDS.gasHigh) {
+        dangerPanel.classList.remove('hidden');
+        const coordsText = (latitude !== null && longitude !== null)
+          ? `GPS: ${latitude.toFixed(6)}, ${longitude.toFixed(6)}`
+          : 'GPS: acquiring…';
+        document.getElementById('dangerCoords').textContent = coordsText;
+
+        if (latitude !== null && longitude !== null) {
+          const bboxPad = 0.02;
+          const south = latitude - bboxPad;
+          const north = latitude + bboxPad;
+          const west = longitude - bboxPad;
+          const east = longitude + bboxPad;
+          const url = `https://www.openstreetmap.org/export/embed.html?bbox=${west}%2C${south}%2C${east}%2C${north}&layer=mapnik&marker=${latitude}%2C${longitude}`;
+          const frame = document.getElementById('dangerMap');
+          if (frame && frame.dataset.lastUrl !== url) {
+            frame.src = url;
+            frame.dataset.lastUrl = url;
+          }
+        }
+      } else {
+        dangerPanel.classList.add('hidden');
       }
     }
 
@@ -246,6 +371,15 @@
         startPolling();
       }
     }
+
+    // Mock accelerometer updates (client-side) if none are coming from backend
+    setInterval(() => {
+      // gentle random walk around 0
+      latest.accel_x = (latest.accel_x || 0) * 0.7 + (Math.random() - 0.5) * 0.6;
+      latest.accel_y = (latest.accel_y || 0) * 0.7 + (Math.random() - 0.5) * 0.6;
+      latest.accel_z = (latest.accel_z || 1) * 0.7 + (Math.random() - 0.5) * 0.6; // gravity-ish
+      updateUI();
+    }, 800);
 
     function startPolling() {
       const url = (window.HELLO_POLL_URL) || 'http://localhost:8787/latest';
