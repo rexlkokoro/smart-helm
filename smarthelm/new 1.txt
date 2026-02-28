@@ -1,0 +1,1 @@
+python serial_bridge.py --port COM4 --baud 115200 --http-port 8787

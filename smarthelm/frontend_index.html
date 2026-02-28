@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Helmet HUD</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    // Set this to your Cloudflare tunnel base URL (e.g., "https://abcd.trycloudflare.com").
+    // When running locally without tunnel, leave blank to use localhost.
+    window.BRIDGE_BASE = ""; // TODO: fill after starting cloudflared
+    window.HELLO_STREAM_URL = window.BRIDGE_BASE ? `${window.BRIDGE_BASE}/stream` : undefined;
+    window.HELLO_POLL_URL = window.BRIDGE_BASE ? `${window.BRIDGE_BASE}/latest` : undefined;
+  </script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            background: '#0B0F1A',
+            card: '#111827',
+            border: '#1f2937',
+            muted: '#9ca3af',
+            accent: '#22d3ee',
+            danger: '#ef4444',
+            warning: '#f59e0b',
+            success: '#22c55e',
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body { background: radial-gradient(circle at 20% 20%, rgba(34,211,238,0.08), transparent 35%),
+                   radial-gradient(circle at 80% 30%, rgba(255,99,132,0.07), transparent 30%),
+                   #0B0F1A; }
+    .card { border: 1px solid #1f2937; background: #111827cc; backdrop-filter: blur(6px); }
+    .glass { background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08); }
+  </style>
+</head>
+<body class="text-slate-100 min-h-screen">
+  <div class="max-w-5xl mx-auto px-4 py-6 space-y-4">
+    <header class="flex items-center gap-3">
+      <div class="w-10 h-10 rounded-full bg-gradient-to-br from-cyan-400 to-blue-600"></div>
+      <div>
+        <p class="text-xs uppercase tracking-[0.2em] text-muted">Smart Helmet</p>
+        <h1 class="text-xl font-semibold">Live HUD</h1>
+      </div>
+      <div class="ml-auto text-sm text-muted" id="status">Connecting...</div>
+    </header>
+
+    <div id="alert" class="hidden p-3 rounded-lg border border-red-500/50 bg-red-500/10 text-sm text-red-200"></div>
+
+    <section class="grid grid-cols-1 md:grid-cols-3 gap-3">
+      <div class="card rounded-xl p-4 space-y-2">
+        <div class="flex items-center justify-between">
+          <div class="text-sm text-muted">Temperature</div>
+          <span id="tempBadge" class="px-2 py-1 text-xs rounded-md bg-slate-800 text-muted">OK</span>
+        </div>
+        <div class="text-3xl font-semibold" id="tempValue">--</div>
+        <div class="h-2 rounded-full bg-slate-800 overflow-hidden">
+          <div id="tempBar" class="h-full bg-gradient-to-r from-cyan-400 to-blue-500" style="width:0%"></div>
+        </div>
+      </div>
+
+      <div class="card rounded-xl p-4 space-y-2">
+        <div class="flex items-center justify-between">
+          <div class="text-sm text-muted">Humidity</div>
+          <span id="humBadge" class="px-2 py-1 text-xs rounded-md bg-slate-800 text-muted">OK</span>
+        </div>
+        <div class="text-3xl font-semibold" id="humValue">--</div>
+        <div class="h-2 rounded-full bg-slate-800 overflow-hidden">
+          <div id="humBar" class="h-full bg-gradient-to-r from-green-400 to-emerald-500" style="width:0%"></div>
+        </div>
+      </div>
+
+      <div class="card rounded-xl p-4 space-y-2">
+        <div class="flex items-center justify-between">
+          <div class="text-sm text-muted">Gas (MQ135 Raw)</div>
+          <span id="gasBadge" class="px-2 py-1 text-xs rounded-md bg-slate-800 text-muted">OK</span>
+        </div>
+        <div class="text-3xl font-semibold" id="gasValue">--</div>
+        <div class="h-2 rounded-full bg-slate-800 overflow-hidden">
+          <div id="gasBar" class="h-full bg-gradient-to-r from-amber-400 to-orange-500" style="width:0%"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="grid grid-cols-1 md:grid-cols-2 gap-3">
+      <div class="card rounded-xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <div>
+            <p class="text-sm text-muted">Flame</p>
+            <div class="text-xl font-semibold" id="flameValue">--</div>
+          </div>
+          <div class="text-right">
+            <p class="text-sm text-muted">Alerts</p>
+            <div class="text-sm" id="alertSummary">—</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card rounded-xl p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <p class="text-sm text-muted">GPS</p>
+          <span class="px-2 py-1 text-xs rounded-md bg-slate-800 text-muted">Map</span>
+        </div>
+        <div class="text-sm text-muted">Position shown on map</div>
+        <div class="h-56 w-full overflow-hidden rounded-lg border border-slate-700/60">
+          <iframe
+            id="mapFrame"
+            title="map"
+            class="w-full h-full"
+            src="https://www.openstreetmap.org/export/embed.html?bbox=85.3%2C23.2%2C85.5%2C23.4&layer=mapnik&marker=23.3%2C85.4"
+            allowfullscreen
+            loading="lazy"
+          ></iframe>
+        </div>
+        <p class="text-xs text-muted">Sourced from ESP / GPS fallback</p>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const ALERT_THRESHOLDS = {
+      temperatureHigh: 35,
+      humidityLow: 25,
+      humidityHigh: 80,
+      gasHigh: 400,
+      flame: 1,
+    };
+
+    let latest = {
+      temperature: null,
+      humidity: null,
+      gas_raw: null,
+      flame: null,
+      latitude: null,
+      longitude: null,
+    };
+
+    const statusEl = document.getElementById('status');
+    const alertEl = document.getElementById('alert');
+    const alertSummaryEl = document.getElementById('alertSummary');
+
+    function setBadge(el, text, tone) {
+      const tones = {
+        ok: 'bg-emerald-500/15 text-emerald-200 border border-emerald-500/40',
+        warn: 'bg-amber-500/15 text-amber-200 border border-amber-500/40',
+        danger: 'bg-red-500/15 text-red-200 border border-red-500/40'
+      };
+      el.className = `px-2 py-1 text-xs rounded-md ${tones[tone] || ''}`;
+      el.textContent = text;
+    }
+
+    function updateUI() {
+      const { temperature, humidity, gas_raw, flame, latitude, longitude } = latest;
+
+      // Temperature
+      if (temperature !== null) {
+        document.getElementById('tempValue').textContent = `${temperature.toFixed(2)}°C`;
+        const pct = Math.max(0, Math.min(100, (temperature / 50) * 100));
+        document.getElementById('tempBar').style.width = `${pct}%`;
+        const tone = temperature > ALERT_THRESHOLDS.temperatureHigh ? 'danger' : 'ok';
+        setBadge(document.getElementById('tempBadge'), tone === 'danger' ? 'Hot' : 'OK', tone);
+      }
+
+      // Humidity
+      if (humidity !== null) {
+        document.getElementById('humValue').textContent = `${humidity.toFixed(2)}%`;
+        const pct = Math.max(0, Math.min(100, humidity));
+        document.getElementById('humBar').style.width = `${pct}%`;
+        let tone = 'ok';
+        if (humidity < ALERT_THRESHOLDS.humidityLow || humidity > ALERT_THRESHOLDS.humidityHigh) tone = 'warn';
+        setBadge(document.getElementById('humBadge'), tone === 'ok' ? 'OK' : 'Check', tone);
+      }
+
+      // Gas
+      if (gas_raw !== null) {
+        document.getElementById('gasValue').textContent = gas_raw.toFixed(0);
+        const pct = Math.max(0, Math.min(100, (gas_raw / 600) * 100));
+        document.getElementById('gasBar').style.width = `${pct}%`;
+        const tone = gas_raw > ALERT_THRESHOLDS.gasHigh ? 'danger' : 'ok';
+        setBadge(document.getElementById('gasBadge'), tone === 'danger' ? 'High' : 'OK', tone);
+      }
+
+      // Flame
+      if (flame !== null) {
+        const tone = flame >= ALERT_THRESHOLDS.flame ? 'danger' : 'ok';
+        document.getElementById('flameValue').textContent = flame ? 'Detected' : 'Not detected';
+        document.getElementById('flameValue').className = tone === 'danger' ? 'text-red-400 font-semibold' : 'text-emerald-300';
+      }
+
+      // GPS
+      if (latitude !== null && longitude !== null) {
+        const bboxPad = 0.02;
+        const south = latitude - bboxPad;
+        const north = latitude + bboxPad;
+        const west = longitude - bboxPad;
+        const east = longitude + bboxPad;
+        const url = `https://www.openstreetmap.org/export/embed.html?bbox=${west}%2C${south}%2C${east}%2C${north}&layer=mapnik&marker=${latitude}%2C${longitude}`;
+        const frame = document.getElementById('mapFrame');
+        if (frame && frame.dataset.lastUrl !== url) {
+          frame.src = url;
+          frame.dataset.lastUrl = url;
+        }
+      }
+
+      // Alerts summary
+      const alerts = [];
+      if (temperature !== null && temperature > ALERT_THRESHOLDS.temperatureHigh) alerts.push('Temp high');
+      if (humidity !== null && (humidity < ALERT_THRESHOLDS.humidityLow || humidity > ALERT_THRESHOLDS.humidityHigh)) alerts.push('Humidity out of range');
+      if (gas_raw !== null && gas_raw > ALERT_THRESHOLDS.gasHigh) alerts.push('Gas high');
+      if (flame !== null && flame >= ALERT_THRESHOLDS.flame) alerts.push('Flame detected');
+
+      if (alerts.length) {
+        alertEl.classList.remove('hidden');
+        alertEl.textContent = `DANGER: ${alerts.join(' • ')}`;
+        alertSummaryEl.textContent = alerts.join(', ');
+      } else {
+        alertEl.classList.add('hidden');
+        alertSummaryEl.textContent = 'Stable';
+      }
+    }
+
+    function connectStream() {
+      const url = (window.HELLO_STREAM_URL) || 'http://localhost:8787/stream';
+      try {
+        const es = new EventSource(url);
+        statusEl.textContent = 'Streaming…';
+        es.onmessage = (e) => {
+          try {
+            latest = { ...latest, ...JSON.parse(e.data) };
+            updateUI();
+          } catch (err) {
+            console.error('parse err', err);
+          }
+        };
+        es.onerror = () => {
+          statusEl.textContent = 'Stream error, retrying…';
+          es.close();
+          setTimeout(connectStream, 3000);
+        };
+      } catch (err) {
+        statusEl.textContent = 'Stream unavailable, falling back to polling…';
+        startPolling();
+      }
+    }
+
+    function startPolling() {
+      const url = (window.HELLO_POLL_URL) || 'http://localhost:8787/latest';
+      async function poll() {
+        try {
+          const res = await fetch(url);
+          if (!res.ok) throw new Error('bad status');
+          latest = { ...latest, ...(await res.json()) };
+          updateUI();
+          statusEl.textContent = 'Polling';
+        } catch (e) {
+          statusEl.textContent = 'Offline';
+        } finally {
+          setTimeout(poll, 1000);
+        }
+      }
+      poll();
+    }
+
+    connectStream();
+  </script>
+</body>
+</html>

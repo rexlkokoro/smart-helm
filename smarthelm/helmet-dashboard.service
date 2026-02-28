@@ -1,0 +1,14 @@
+[Unit]
+Description=Smart Mining Helmet Dashboard
+After=network.target
+
+[Service]
+Type=simple
+Environment=DISPLAY=:0
+ExecStart=/usr/bin/python3 /home/pi/helmet_dashboard.py
+WorkingDirectory=/home/pi
+Restart=always
+User=pi
+
+[Install]
+WantedBy=multi-user.target
