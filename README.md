@@ -3,6 +3,10 @@
 > An IoT-based Smart Helmet designed to detect Methane (CH₄) and Carbon
 > Monoxide (CO) in underground mining environments and alert workers in
 > real time.
+<img width="941" height="388" alt="Screenshot 2026-02-28 104159" src="https://github.com/user-attachments/assets/610cef8e-1eb3-415b-b6fb-402e60d788b9" />
+<img width="938" height="280" alt="Screenshot 2026-02-28 104235" src="https://github.com/user-attachments/assets/af7cf47f-664f-4d9b-aa8b-1b058308c7f0" />
+<img width="934" height="430" alt="Screenshot 2026-02-28 104355" src="https://github.com/user-attachments/assets/31caba8b-0e23-4a78-9441-738a9a430d9f" />
+<img width="1599" height="899" alt="image" src="https://github.com/user-attachments/assets/8a223c59-4827-4bab-97aa-a70526cc32b8" />
 
 ------------------------------------------------------------------------
 
